@@ -29,7 +29,7 @@ pub enum IndexerError {
 #[derive(Debug)]
 pub struct Indexer {
     shape: Vec<usize>,
-    size: Vec<usize>,
+    sizes: Vec<usize>,
     max_cards: usize,
     soul: IndexerPtr,
 }
@@ -71,7 +71,7 @@ impl Indexer {
         };
 
         let max_cards = shape.iter().sum::<usize>();
-        let size = unsafe {
+        let sizes = unsafe {
             // returns 0 on bad input or a zero sized indexer
             // both are stupid
             (0..shape.len())
@@ -82,14 +82,14 @@ impl Indexer {
                 .collect::<Option<Vec<usize>>>()
         };
 
-        let size = match size {
+        let sizes = match sizes {
             Some(s) => s,
             None => return Err(IndexerError::UnsupportedShape),
         };
 
         Ok(Self {
             shape,
-            size,
+            sizes,
             max_cards,
             soul,
         })
@@ -99,8 +99,8 @@ impl Indexer {
         &self.shape
     }
 
-    pub fn size(&self) -> &[usize] {
-        &self.size
+    pub fn sizes(&self) -> &[usize] {
+        &self.sizes
     }
 
     pub fn max_cards(&self) -> usize {
@@ -130,8 +130,8 @@ impl Indexer {
     /// let indexes = indexer.index_all(&cards)?;
     /// //now you have indexes for the canonical 2 card and 7 card hand
     /// assert_eq!(indexes.len(), 2);
-    /// assert!(indexes[0] < indexer.size()[0]);
-    /// assert!(indexes[1] < indexer.size()[1]);
+    /// assert!(indexes[0] < indexer.sizes()[0]);
+    /// assert!(indexes[1] < indexer.sizes()[1]);
     /// # Ok::<(), IndexerError>(())
     /// ```
     pub fn index_all(&self, cards: &[u8]) -> IResult<IndexVec<usize>> {
@@ -165,8 +165,8 @@ impl Indexer {
     /// let all_cards_index = indexer.index_round(&cards)?;
     /// assert_eq!(hole_card_index, indexer.index_all(&cards)?[0]);
     /// assert_eq!(all_cards_index, indexer.index_all(&cards)?[1]);
-    /// assert!(hole_card_index < indexer.size()[0]);
-    /// assert!(all_cards_index < indexer.size()[1]);
+    /// assert!(hole_card_index < indexer.sizes()[0]);
+    /// assert!(all_cards_index < indexer.sizes()[1]);
     /// # Ok::<(), IndexerError>(())
     /// ```
     pub fn index_round(&self, cards: &[u8]) -> IResult<usize> {
@@ -201,7 +201,7 @@ impl Indexer {
     /// use hand_indexer::Indexer;
     /// # use hand_indexer::IndexerError;
     /// let indexer = Indexer::new(vec![2, 3])?;
-    /// let some_index = indexer.size()[1] - 100; // the size is definately bigger than 100
+    /// let some_index = indexer.sizes()[1] - 100; // the size is definately bigger than 100
     /// // we need to specify round 1.  this index would overflow round 0.
     /// let cards = indexer.unindex(some_index, 1)?;
     /// assert_eq!(indexer.index_round(&cards)?, some_index);
@@ -392,12 +392,12 @@ mod tests {
     }
 
     #[test]
-    fn size() -> IResult<()> {
+    fn sizes() -> IResult<()> {
         let indexer = Indexer::new(vec![2, 3, 1, 1])?;
-        assert_eq!(indexer.size()[0], 169);
-        assert_eq!(indexer.size()[1], 1286792);
-        assert_eq!(indexer.size()[2], 55190538);
-        assert_eq!(indexer.size()[3], 2428287420);
+        assert_eq!(indexer.sizes()[0], 169);
+        assert_eq!(indexer.sizes()[1], 1286792);
+        assert_eq!(indexer.sizes()[2], 55190538);
+        assert_eq!(indexer.sizes()[3], 2428287420);
         Ok(())
     }
 

@@ -1,15 +1,18 @@
 // for now this is how I know how to do it until i figure out build.rs
 // bindgen --whitelist-function '^rust.*' --whitelist-type '^rust.*' --whitelist-var '^rust.*'  src_c/rust.h
 
-pub type IndexerPtr = *mut ::std::os::raw::c_void;
-pub type StatePtr = *mut ::std::os::raw::c_void;
+use std::os::raw::c_void;
+
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug)]
+pub struct IndexerPtr(pub *mut c_void);
+
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug)]
+pub struct StatePtr(pub *mut c_void);
 
 extern "C" {
-    pub fn rust_init_indexer(
-        rounds: u32,
-        cards_per_round: *const u8,
-        success: *mut bool,
-    ) -> *mut ::std::os::raw::c_void;
+    pub fn rust_init_indexer(rounds: u32, cards_per_round: *const u8) -> *mut c_void;
 
     pub fn rust_free_indexer(indexer: IndexerPtr);
 
@@ -21,7 +24,7 @@ extern "C" {
 
     pub fn rust_index_round(v_indexer: IndexerPtr, cards: *const u8, ncards: u32) -> u64;
 
-    pub fn rust_init_indexer_state(indexer: IndexerPtr) -> StatePtr;
+    pub fn rust_init_indexer_state(indexer: IndexerPtr) -> *mut c_void;
 
     pub fn rust_free_state(state: StatePtr);
 

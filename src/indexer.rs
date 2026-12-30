@@ -1,11 +1,9 @@
 mod rust_bindings;
+use rust_bindings::*;
+use smallvec::{smallvec, SmallVec};
 use std::cmp::Ordering;
 use std::error::Error;
 use std::fmt;
-
-use bitintr::Popcnt;
-use rust_bindings::*;
-use smallvec::{smallvec, SmallVec};
 
 // TODO see if I need to use different types for cards
 // and if a card buffer would make sense.
@@ -24,14 +22,15 @@ pub enum IndexerError {
     OutOfRange { index: usize, len: usize },
     WrongNumberOfCards,
     SomethingWentWrong,
+    InvalidCard(u8),
     None,
 }
 
 #[derive(Debug)]
 pub struct Indexer {
-    pub shape: Vec<usize>,
-    pub size: Vec<usize>,
-    pub max_cards: usize,
+    shape: Vec<usize>,
+    size: Vec<usize>,
+    max_cards: usize,
     soul: IndexerPtr,
 }
 
@@ -58,15 +57,19 @@ impl Indexer {
     /// [2, 3, 1, 1] would be holdem's shape.
     /// Return Error on unsupported shapes (the numbers are too big).
     pub fn new(shape: Vec<usize>) -> IResult<Self> {
-        let rounds = shape.len() as u32;
-        let shape_u8: Vec<u8> = shape.iter().map(|x| u8::try_from(*x).unwrap()).collect();
-        let mut success = true;
-        let soul =
-            unsafe { rust_init_indexer(rounds, shape_u8.as_ptr(), &mut success as *mut bool) };
-
-        if !success {
+        if shape.is_empty() || shape.len() > MAX_INDICES {
             return Err(IndexerError::UnsupportedShape);
         }
+        let rounds = shape.len() as u32;
+        let shape_u8: Vec<u8> = shape.iter().map(|x| u8::try_from(*x).unwrap()).collect();
+        let ptr = unsafe { rust_init_indexer(rounds, shape_u8.as_ptr()) };
+
+        let soul = if !ptr.is_null() {
+            IndexerPtr(ptr)
+        } else {
+            return Err(IndexerError::UnsupportedShape);
+        };
+
         let max_cards = shape.iter().sum::<usize>();
         let size = unsafe {
             // returns 0 on bad input or a zero sized indexer
@@ -92,6 +95,18 @@ impl Indexer {
         })
     }
 
+    pub fn shape(&self) -> &[usize] {
+        &self.shape
+    }
+
+    pub fn size(&self) -> &[usize] {
+        &self.size
+    }
+
+    pub fn max_cards(&self) -> usize {
+        self.max_cards
+    }
+
     /// Returns a Vector of indices.  One for the cards of each
     /// street.  You would use them to index into 4 different arrays.
     /// You must supply enough cards for the entire hand.  For example,
@@ -115,13 +130,14 @@ impl Indexer {
     /// let indexes = indexer.index_all(&cards)?;
     /// //now you have indexes for the canonical 2 card and 7 card hand
     /// assert_eq!(indexes.len(), 2);
-    /// assert!(indexes[0] < indexer.size[0]);
-    /// assert!(indexes[1] < indexer.size[1]);
+    /// assert!(indexes[0] < indexer.size()[0]);
+    /// assert!(indexes[1] < indexer.size()[1]);
     /// # Ok::<(), IndexerError>(())
     /// ```
     pub fn index_all(&self, cards: &[u8]) -> IResult<IndexVec<usize>> {
-        check_duplicates(cards)?;
-        self.index_all_unchecked(cards)
+        validate_cards(cards)?;
+        // It's safe because we validated the cards
+        unsafe { self.index_all_unchecked(cards) }
     }
 
     /// Indexes one round and returns a single index.
@@ -149,12 +165,12 @@ impl Indexer {
     /// let all_cards_index = indexer.index_round(&cards)?;
     /// assert_eq!(hole_card_index, indexer.index_all(&cards)?[0]);
     /// assert_eq!(all_cards_index, indexer.index_all(&cards)?[1]);
-    /// assert!(hole_card_index < indexer.size[0]);
-    /// assert!(all_cards_index < indexer.size[1]);
+    /// assert!(hole_card_index < indexer.size()[0]);
+    /// assert!(all_cards_index < indexer.size()[1]);
     /// # Ok::<(), IndexerError>(())
     /// ```
     pub fn index_round(&self, cards: &[u8]) -> IResult<usize> {
-        check_duplicates(cards)?;
+        validate_cards(cards)?;
         // The c function just uses all the cards it can
         // and it's up to the caller to know what round it
         // it and what he's doing.  We'll return an error if the perfect
@@ -171,7 +187,8 @@ impl Indexer {
         if tot != cards.len() {
             return Err(IndexerError::WrongNumberOfCards);
         }
-        self.index_round_unchecked(cards)
+        // It's safe because the cards are validated.
+        unsafe { self.index_round_unchecked(cards) }
     }
 
     /// Returns the canonical cards from the index for a round.
@@ -184,7 +201,7 @@ impl Indexer {
     /// use hand_indexer::Indexer;
     /// # use hand_indexer::IndexerError;
     /// let indexer = Indexer::new(vec![2, 3])?;
-    /// let some_index = indexer.size[1] - 100; // the size is definately bigger than 100
+    /// let some_index = indexer.size()[1] - 100; // the size is definately bigger than 100
     /// // we need to specify round 1.  this index would overflow round 0.
     /// let cards = indexer.unindex(some_index, 1)?;
     /// assert_eq!(indexer.index_round(&cards)?, some_index);
@@ -205,7 +222,7 @@ impl Indexer {
 
     /// Like index_all but doesn't check for duplicates.
     /// It's left to the C code what will happen.
-    pub fn index_all_unchecked(&self, cards: &[u8]) -> IResult<IndexVec<usize>> {
+    pub unsafe fn index_all_unchecked(&self, cards: &[u8]) -> IResult<IndexVec<usize>> {
         // so we can check for success
         // *self.indexes_buffer.last_mut().unwrap() = 1;
         let mut indexes_buffer: [u64; MAX_INDICES] = [1; MAX_INDICES];
@@ -233,7 +250,7 @@ impl Indexer {
     /// number of cards.  Too few cards will return 0.  Too many will truncate
     /// the cards to an appropriate number and return the index for those.
     /// It's left to the C code what will happen in case of duplicates.
-    pub fn index_round_unchecked(&self, cards: &[u8]) -> IResult<usize> {
+    pub unsafe fn index_round_unchecked(&self, cards: &[u8]) -> IResult<usize> {
         Ok(unsafe {
             rust_index_round(self.soul, cards.as_ptr(), cards.len() as u32)
                 .try_into()
@@ -244,9 +261,11 @@ impl Indexer {
     /// Return a LazyIndexer
     pub fn incremental(&self) -> LazyIndexer {
         let state = unsafe { rust_init_indexer_state(self.soul) };
+        // a small malloc failed
+        assert!(!state.is_null(), "Failed to allocate indexer state");
         LazyIndexer {
             soul: self.soul,
-            state,
+            state: StatePtr(state),
             shape: &self.shape,
             round: 0,
         }
@@ -260,6 +279,7 @@ impl Drop for Indexer {
 }
 
 impl Clone for Indexer {
+    /// Builds a whole new indexer and all it's machinery -- not particularly cheap.
     fn clone(&self) -> Self {
         Self::new(self.shape.clone()).unwrap()
     }
@@ -268,8 +288,8 @@ impl Clone for Indexer {
 pub struct LazyIndexer<'a> {
     soul: IndexerPtr,
     state: StatePtr,
-    pub shape: &'a [usize],
-    pub round: usize,
+    shape: &'a [usize],
+    round: usize,
 }
 
 impl LazyIndexer<'_> {
@@ -313,6 +333,14 @@ impl LazyIndexer<'_> {
         self.round += 1;
         Ok(index)
     }
+
+    pub fn shape(&self) -> &[usize] {
+        self.shape
+    }
+
+    pub fn round(&self) -> usize {
+        self.round
+    }
 }
 
 impl Drop for LazyIndexer<'_> {
@@ -321,34 +349,15 @@ impl Drop for LazyIndexer<'_> {
     }
 }
 
-// I'll leave this commented in case I want to go to
-// conditional compilation.
-// #[cfg(not(feature = "bitintr"))]
-// fn duplicates(cards: &[u8]) -> bool {
-//     let mut card_bits = 0_u64;
-//     for c in cards {
-//         // if c >= &52 {
-//         //     panic!("oh no!");
-//         // }
-//         if (card_bits >> c) & 1 != 0 {
-//             return true
-//         }
-//         card_bits |= 1 << c;
-//     }
-//     false
-// }
-
-// #[cfg(feature = "bitintr")]
-fn check_duplicates(cards: &[u8]) -> IResult<()> {
-    let mut card_bits = 0_u64;
+fn validate_cards(cards: &[u8]) -> IResult<()> {
+    let mut seen = 0_u64;
     for c in cards {
-        // Deciding whether to put this in.
-        // if c >= &52 {
-        //     panic!("oh no!");
-        // }
-        card_bits |= 1 << c;
+        if c >= &52 {
+            return Err(IndexerError::InvalidCard(*c));
+        }
+        seen |= 1 << c;
     }
-    if card_bits.popcnt() != cards.len() as u64 {
+    if seen.count_ones() != cards.len() as u32 {
         Err(IndexerError::DuplicateCards)
     } else {
         Ok(())
@@ -375,20 +384,20 @@ mod tests {
     #[test]
     fn new() -> IResult<()> {
         let indexer = Indexer::new(vec![2, 3])?;
-        assert_eq!(indexer.shape, vec![2_usize, 3]);
+        assert_eq!(indexer.shape(), vec![2_usize, 3]);
 
         let indexer = Indexer::new(vec![2, 3, 1, 1])?;
-        assert_eq!(indexer.shape, vec![2_usize, 3, 1, 1]);
+        assert_eq!(indexer.shape(), vec![2_usize, 3, 1, 1]);
         Ok(())
     }
 
     #[test]
     fn size() -> IResult<()> {
         let indexer = Indexer::new(vec![2, 3, 1, 1])?;
-        assert_eq!(indexer.size[0], 169);
-        assert_eq!(indexer.size[1], 1286792);
-        assert_eq!(indexer.size[2], 55190538);
-        assert_eq!(indexer.size[3], 2428287420);
+        assert_eq!(indexer.size()[0], 169);
+        assert_eq!(indexer.size()[1], 1286792);
+        assert_eq!(indexer.size()[2], 55190538);
+        assert_eq!(indexer.size()[3], 2428287420);
         Ok(())
     }
 

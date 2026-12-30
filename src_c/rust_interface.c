@@ -1,18 +1,16 @@
 #include "rust.h"
 
 // return a pointer to the allocated hand indexer
-void * rust_init_indexer (uint32_t rounds, const uint8_t cards_per_round[], bool *success) {
+void * rust_init_indexer (uint32_t rounds, const uint8_t cards_per_round[]) {
 
     hand_indexer_t* indexer = (hand_indexer_t *) malloc(sizeof(hand_indexer_t));
     if (!indexer) {
-        *success = false;
         return NULL;
     }
     if (!hand_indexer_init((uint_fast32_t) rounds, cards_per_round, indexer)){
-        *success = false;
+        free(indexer);
         return NULL;
     }
-    *success = true;
     return indexer;
 }
 
@@ -73,6 +71,9 @@ uint64_t rust_index_round(void * v_indexer, const uint8_t cards[], uint32_t ncar
 hand_indexer_state_t* rust_init_indexer_state(void * v_indexer) {
     hand_indexer_state_t * state = (hand_indexer_state_t*) malloc(sizeof(hand_indexer_state_t));
     // You don't need to coerce the v_indexer because it isn't used in this function.
+    if (!state){
+        return NULL;
+    }
     hand_indexer_state_init(v_indexer, state);
     return state;
 }

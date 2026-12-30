@@ -1,5 +1,3 @@
-
-
 #ifndef RUST_DOT_H
 #define RUST_DOT_H
 
@@ -10,7 +8,7 @@
 typedef void * rust_IndexerPtr;
 
 // return a pointer to the allocated hand indexer to be used in other functions
-void * rust_init_indexer (uint32_t rounds, const uint8_t cards_per_round[], bool *success);
+void * rust_init_indexer (uint32_t rounds, const uint8_t cards_per_round[]);
 
 void rust_free_indexer(void * indexer);
 

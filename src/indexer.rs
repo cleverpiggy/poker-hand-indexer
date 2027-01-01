@@ -135,7 +135,7 @@ impl Indexer {
     /// # Ok::<(), IndexerError>(())
     /// ```
     pub fn index_all(&self, cards: &[u8]) -> IResult<IndexVec<usize>> {
-        validate_cards(cards)?;
+        validate_cards(cards, 0)?;
         // It's safe because we validated the cards
         unsafe { self.index_all_unchecked(cards) }
     }
@@ -170,7 +170,7 @@ impl Indexer {
     /// # Ok::<(), IndexerError>(())
     /// ```
     pub fn index_round(&self, cards: &[u8]) -> IResult<usize> {
-        validate_cards(cards)?;
+        validate_cards(cards, 0)?;
         // The c function just uses all the cards it can
         // and it's up to the caller to know what round it
         // it and what he's doing.  We'll return an error if the perfect
@@ -259,7 +259,7 @@ impl Indexer {
     }
 
     /// Return a LazyIndexer
-    pub fn incremental(&self) -> LazyIndexer {
+    pub fn incremental(&self) -> LazyIndexer<'_> {
         let state = unsafe { rust_init_indexer_state(self.soul) };
         // a small malloc failed
         assert!(!state.is_null(), "Failed to allocate indexer state");
@@ -268,6 +268,7 @@ impl Indexer {
             state: StatePtr(state),
             shape: &self.shape,
             round: 0,
+            seen: 0,
         }
     }
 }
@@ -285,11 +286,23 @@ impl Clone for Indexer {
     }
 }
 
+// SAFETY: The underlying C indexer owns its allocations
+// and has no thread affinity. It can be dropped on any thread.
+unsafe impl Send for Indexer {}
+
+// SAFETY: After initialization, the C indexer's lookup tables
+// and global combinatorial tables are read-only. Each indexing
+// operation uses independent state and output buffers.
+// Incremental indexers own their own mutable state.
+unsafe impl Sync for Indexer {}
+
+
 pub struct LazyIndexer<'a> {
     soul: IndexerPtr,
     state: StatePtr,
     shape: &'a [usize],
     round: usize,
+    seen: u64,
 }
 
 impl LazyIndexer<'_> {
@@ -325,6 +338,8 @@ impl LazyIndexer<'_> {
             return Err(IndexerError::WrongNumberOfCards);
         }
 
+        self.seen = validate_cards(cards, self.seen)?;
+
         let index = unsafe {
             hand_index_next_round(self.soul, cards.as_ptr(), self.state)
                 .try_into()
@@ -349,8 +364,7 @@ impl Drop for LazyIndexer<'_> {
     }
 }
 
-fn validate_cards(cards: &[u8]) -> IResult<()> {
-    let mut seen = 0_u64;
+fn validate_cards(cards: &[u8], mut seen: u64) -> IResult<u64> {
     for c in cards {
         if c >= &52 {
             return Err(IndexerError::InvalidCard(*c));
@@ -360,7 +374,7 @@ fn validate_cards(cards: &[u8]) -> IResult<()> {
     if seen.count_ones() != cards.len() as u32 {
         Err(IndexerError::DuplicateCards)
     } else {
-        Ok(())
+        Ok(seen)
     }
 }
 
@@ -376,6 +390,7 @@ impl fmt::Display for IndexerError {
 }
 
 impl Error for IndexerError {}
+
 
 #[cfg(test)]
 mod tests {
